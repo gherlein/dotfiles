@@ -20,7 +20,7 @@ ARCH="$(dpkg --print-architecture)"
 info "Detected architecture: $ARCH"
 
 # ---------------------------------------------------------------------------
-# Single-board-computer detection (Raspberry Pi / Orange Pi)
+# Single-board-computer detection (Raspberry Pi / Orange Pi / NanoPi)
 # ---------------------------------------------------------------------------
 
 # An SBC cannot be identified by arch alone (a cloud ARM VM is also arm64), so
@@ -43,10 +43,18 @@ is_orange_pi() {
     grep -qiE "orange ?pi" /proc/cpuinfo 2>/dev/null
 }
 
+# FriendlyElec boards report e.g. "FriendlyElec NanoPi R3S" or "NanoPi-R3S".
+is_nanopi() {
+    board_model | grep -qiE "nano ?pi|friendly ?elec" && return 0
+    grep -qiE "nano ?pi|friendly ?elec" /proc/cpuinfo 2>/dev/null
+}
+
 if is_raspberry_pi; then
     IS_SBC=true; BOARD="Raspberry Pi"; info "Raspberry Pi detected."
 elif is_orange_pi; then
     IS_SBC=true; BOARD="Orange Pi"; info "Orange Pi detected."
+elif is_nanopi; then
+    IS_SBC=true; BOARD="NanoPi"; info "NanoPi detected."
 else
     IS_SBC=false; BOARD=""
 fi
@@ -75,6 +83,13 @@ Usage: $(basename "$0") [-y|--yes] [-n|--no] [-h|--help]
   -n, --no    Unattended: install only the always-on base; skip every optional
               section unless its env var is set to true.
   -h, --help  Show this help and exit.
+
+Development tools (inside INSTALL_DEV) are prompted one by one unless
+INSTALL_ALL_DEV_TOOLS=true (installs all of them, implies INSTALL_DEV=true).
+Unattended runs (-y/-n) install every dev tool once INSTALL_DEV is true.
+Per-tool env overrides (true/false):
+  INSTALL_GO INSTALL_TINYGO INSTALL_RUST INSTALL_PROTOC_GEN_GO INSTALL_NODE
+  INSTALL_CLAUDE_CODE INSTALL_HERDR INSTALL_PNPM INSTALL_MANI INSTALL_AWS_CLI
 
 Per-section env overrides (set to true or false to skip that prompt):
   INSTALL_DEV INSTALL_PYTHON INSTALL_AMD INSTALL_CONTAINERS
@@ -136,10 +151,61 @@ resolve() {
     fi
 }
 
+# Per-tool selection inside the development toolchains section.
+DEV_TOOL_VARS=(
+    INSTALL_GO INSTALL_TINYGO INSTALL_RUST INSTALL_PROTOC_GEN_GO INSTALL_NODE
+    INSTALL_CLAUDE_CODE INSTALL_HERDR INSTALL_PNPM INSTALL_MANI INSTALL_AWS_CLI
+)
+
+# resolve_dev_tool VAR "prompt" — precedence: an existing environment value
+# wins (validated); then INSTALL_ALL_DEV_TOOLS=true; then an unattended run
+# (-y/-n or non-interactive stdin) takes every tool, because reaching here
+# means the caller already opted into the dev section; otherwise prompt.
+resolve_dev_tool() {
+    local var="$1" prompt="$2" val
+    val="${!var:-}"
+    if [[ -n "$val" ]]; then
+        [[ "$val" == "true" || "$val" == "false" ]] || die "$var must be 'true' or 'false', got '$val'."
+        info "$var=$val (from environment)"
+    elif [[ "$INSTALL_ALL_DEV_TOOLS" == "true" || -n "$ASSUME" ]]; then
+        printf -v "$var" true
+    elif ask "  $prompt"; then
+        printf -v "$var" true
+    else
+        printf -v "$var" false
+    fi
+}
+
 echo "Select which sections to install (the base system/apt packages always run):"
 echo ""
 
+INSTALL_ALL_DEV_TOOLS="${INSTALL_ALL_DEV_TOOLS:-false}"
+[[ "$INSTALL_ALL_DEV_TOOLS" == "true" || "$INSTALL_ALL_DEV_TOOLS" == "false" ]] \
+    || die "INSTALL_ALL_DEV_TOOLS must be 'true' or 'false', got '$INSTALL_ALL_DEV_TOOLS'."
+if [[ "$INSTALL_ALL_DEV_TOOLS" == "true" ]]; then
+    [[ "${INSTALL_DEV:-true}" == "true" ]] \
+        || die "INSTALL_ALL_DEV_TOOLS=true conflicts with INSTALL_DEV=${INSTALL_DEV}."
+    INSTALL_DEV=true
+fi
+
 resolve INSTALL_DEV "Development toolchains (Go, TinyGo, Rust, protoc-gen-go, Node/npm, pnpm, mani, AWS CLI)?"
+
+if [[ "$INSTALL_DEV" == "true" ]]; then
+    resolve_dev_tool INSTALL_GO            "Go?"
+    resolve_dev_tool INSTALL_TINYGO        "TinyGo?"
+    resolve_dev_tool INSTALL_RUST          "Rust (rustup)?"
+    resolve_dev_tool INSTALL_PROTOC_GEN_GO "protoc-gen-go / protoc-gen-go-grpc (needs Go)?"
+    resolve_dev_tool INSTALL_NODE          "Node.js LTS via nvm (+ global typescript, aws-cdk)?"
+    resolve_dev_tool INSTALL_CLAUDE_CODE   "Claude Code?"
+    resolve_dev_tool INSTALL_HERDR         "herdr?"
+    resolve_dev_tool INSTALL_PNPM          "pnpm?"
+    resolve_dev_tool INSTALL_MANI          "mani?"
+    resolve_dev_tool INSTALL_AWS_CLI       "AWS CLI v2?"
+else
+    for dev_tool_var in "${DEV_TOOL_VARS[@]}"; do
+        printf -v "$dev_tool_var" false
+    done
+fi
 
 if [[ "$IS_SBC" == "true" ]]; then
     warn "Python/ML stack is heavy and CPU-only on $BOARD (torch, transformers, jupyter) — say no unless you really need it."
@@ -349,138 +415,178 @@ if [[ "$INSTALL_DEV" == "true" ]]; then
 GO_VERSION="1.27.3"
 TINYGO_VERSION="0.33.0"
 
-info "Installing Go $GO_VERSION..."
-if [[ "$ARCH" == "amd64" ]]; then
-    GO_URL="https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz"
-elif [[ "$ARCH" == "arm64" ]]; then
-    GO_URL="https://go.dev/dl/go${GO_VERSION}.linux-arm64.tar.gz"
-elif [[ "$ARCH" == "armhf" ]]; then
-    GO_URL="https://go.dev/dl/go${GO_VERSION}.linux-armv6l.tar.gz"
-else
-    warn "Unknown architecture $ARCH — skipping Go install."
-    GO_URL=""
-fi
-
-if [[ -n "$GO_URL" ]]; then
-    wget -q "$GO_URL" -O /tmp/go.tar.gz
-    sudo rm -rf /usr/local/go
-    sudo tar -C /usr/local -xzf /tmp/go.tar.gz
-    rm /tmp/go.tar.gz
-    ok "Go installed to /usr/local/go"
-fi
-
-info "Installing TinyGo $TINYGO_VERSION..."
-if [[ "$ARCH" == "amd64" ]]; then
-    TINYGO_URL="https://github.com/tinygo-org/tinygo/releases/download/v${TINYGO_VERSION}/tinygo_${TINYGO_VERSION}_amd64.deb"
-elif [[ "$ARCH" == "arm64" ]]; then
-    TINYGO_URL="https://github.com/tinygo-org/tinygo/releases/download/v${TINYGO_VERSION}/tinygo_${TINYGO_VERSION}_arm64.deb"
-elif [[ "$ARCH" == "armhf" ]]; then
-    TINYGO_URL="https://github.com/tinygo-org/tinygo/releases/download/v${TINYGO_VERSION}/tinygo_${TINYGO_VERSION}_armhf.deb"
-    sudo apt-get install -y libstdc++6:armhf
-else
-    warn "Unknown architecture $ARCH — skipping TinyGo install."
-    TINYGO_URL=""
-fi
-
-if [[ -n "$TINYGO_URL" ]]; then
-    wget -q "$TINYGO_URL" -O /tmp/tinygo.deb
-    sudo dpkg -i /tmp/tinygo.deb
-    rm /tmp/tinygo.deb
-fi
-
-info "Installing Rust via rustup..."
-if ! command -v cargo &>/dev/null; then
-    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-    # shellcheck source=/dev/null
-    source "$HOME/.cargo/env"
-    rustup update stable
-    ok "Rust installed."
-else
-    info "Rust already installed: $(cargo --version)"
-    # shellcheck source=/dev/null
-    source "$HOME/.cargo/env"
-    rustup update stable
-fi
-
-info "Installing protoc-gen-go..."
-if command -v go &>/dev/null || [[ -x /usr/local/go/bin/go ]]; then
-    export PATH="$PATH:/usr/local/go/bin"
-    go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
-    go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
-else
-    warn "Go not found — skipping protoc-gen-go install."
-fi
-
-info "Installing nvm..."
-if [[ ! -s "$HOME/.nvm/nvm.sh" ]]; then
-    # The nvm-sh/nvm clone is public and read-only; bypass the global
-    # "https://github.com/ -> ssh://git@github.com/" rewrite (~/.gitconfig)
-    # so it doesn't require SSH auth to GitHub.
-    (
-        export GIT_CONFIG_GLOBAL=/dev/null
-        curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
-    )
-fi
-
-export NVM_DIR="$HOME/.nvm"
-
-# nvm scripts use unbound variables internally; suspend -u around them
-set +u
-# shellcheck source=/dev/null
-[[ -s "$NVM_DIR/nvm.sh" ]] && source "$NVM_DIR/nvm.sh"
-
-info "Installing Node.js LTS..."
-nvm install --lts
-nvm use --lts
-set -u
-
-info "Installing global npm packages..."
-npm install -g typescript aws-cdk
-
-info "Installing Claude Code (native installer)..."
-if command -v claude &>/dev/null || [[ -x "$HOME/.local/bin/claude" ]]; then
-    info "Claude Code already installed."
-else
-    curl -fsSL https://claude.ai/install.sh | bash
-fi
-
-info "Installing herdr (coding-agent runtime)..."
-if command -v herdr &>/dev/null || [[ -x "$HOME/.local/bin/herdr" ]]; then
-    info "herdr already installed."
-else
-    curl -fsSL https://herdr.dev/install.sh | sh
-fi
-
-info "Installing pnpm..."
-if ! command -v pnpm &>/dev/null; then
-    curl -fsSL https://get.pnpm.io/install.sh | sh -
-else
-    info "pnpm already installed."
-fi
-
-info "Installing mani..."
-if ! command -v mani &>/dev/null; then
-    curl -sfL https://raw.githubusercontent.com/alajmo/mani/main/install.sh | sh
-else
-    info "mani already installed."
-fi
-
-info "Installing AWS CLI v2..."
-if ! command -v aws &>/dev/null; then
+if [[ "$INSTALL_GO" == "true" ]]; then
+    info "Installing Go $GO_VERSION..."
     if [[ "$ARCH" == "amd64" ]]; then
-        curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
+        GO_URL="https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz"
     elif [[ "$ARCH" == "arm64" ]]; then
-        curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-aarch64.zip" -o /tmp/awscliv2.zip
+        GO_URL="https://go.dev/dl/go${GO_VERSION}.linux-arm64.tar.gz"
+    elif [[ "$ARCH" == "armhf" ]]; then
+        GO_URL="https://go.dev/dl/go${GO_VERSION}.linux-armv6l.tar.gz"
     else
-        warn "Unknown architecture $ARCH — skipping AWS CLI install."
+        warn "Unknown architecture $ARCH — skipping Go install."
+        GO_URL=""
     fi
-    if [[ -f /tmp/awscliv2.zip ]]; then
-        unzip -q /tmp/awscliv2.zip -d /tmp/awscli
-        sudo /tmp/awscli/aws/install
-        rm -rf /tmp/awscliv2.zip /tmp/awscli
+
+    if [[ -n "$GO_URL" ]]; then
+        wget -q "$GO_URL" -O /tmp/go.tar.gz
+        sudo rm -rf /usr/local/go
+        sudo tar -C /usr/local -xzf /tmp/go.tar.gz
+        rm /tmp/go.tar.gz
+        ok "Go installed to /usr/local/go"
     fi
 else
-    info "AWS CLI already installed: $(aws --version)"
+    info "Skipping Go."
+fi
+
+if [[ "$INSTALL_TINYGO" == "true" ]]; then
+    info "Installing TinyGo $TINYGO_VERSION..."
+    if [[ "$ARCH" == "amd64" ]]; then
+        TINYGO_URL="https://github.com/tinygo-org/tinygo/releases/download/v${TINYGO_VERSION}/tinygo_${TINYGO_VERSION}_amd64.deb"
+    elif [[ "$ARCH" == "arm64" ]]; then
+        TINYGO_URL="https://github.com/tinygo-org/tinygo/releases/download/v${TINYGO_VERSION}/tinygo_${TINYGO_VERSION}_arm64.deb"
+    elif [[ "$ARCH" == "armhf" ]]; then
+        TINYGO_URL="https://github.com/tinygo-org/tinygo/releases/download/v${TINYGO_VERSION}/tinygo_${TINYGO_VERSION}_armhf.deb"
+        sudo apt-get install -y libstdc++6:armhf
+    else
+        warn "Unknown architecture $ARCH — skipping TinyGo install."
+        TINYGO_URL=""
+    fi
+
+    if [[ -n "$TINYGO_URL" ]]; then
+        wget -q "$TINYGO_URL" -O /tmp/tinygo.deb
+        sudo dpkg -i /tmp/tinygo.deb
+        rm /tmp/tinygo.deb
+    fi
+else
+    info "Skipping TinyGo."
+fi
+
+if [[ "$INSTALL_RUST" == "true" ]]; then
+    info "Installing Rust via rustup..."
+    if ! command -v cargo &>/dev/null; then
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+        # shellcheck source=/dev/null
+        source "$HOME/.cargo/env"
+        rustup update stable
+        ok "Rust installed."
+    else
+        info "Rust already installed: $(cargo --version)"
+        # shellcheck source=/dev/null
+        source "$HOME/.cargo/env"
+        rustup update stable
+    fi
+else
+    info "Skipping Rust."
+fi
+
+if [[ "$INSTALL_PROTOC_GEN_GO" == "true" ]]; then
+    info "Installing protoc-gen-go..."
+    if command -v go &>/dev/null || [[ -x /usr/local/go/bin/go ]]; then
+        export PATH="$PATH:/usr/local/go/bin"
+        go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
+        go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
+    else
+        warn "Go not found — skipping protoc-gen-go install."
+    fi
+else
+    info "Skipping protoc-gen-go."
+fi
+
+if [[ "$INSTALL_NODE" == "true" ]]; then
+    info "Installing nvm..."
+    if [[ ! -s "$HOME/.nvm/nvm.sh" ]]; then
+        # The nvm-sh/nvm clone is public and read-only; bypass the global
+        # "https://github.com/ -> ssh://git@github.com/" rewrite (~/.gitconfig)
+        # so it doesn't require SSH auth to GitHub.
+        (
+            export GIT_CONFIG_GLOBAL=/dev/null
+            curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
+        )
+    fi
+
+    export NVM_DIR="$HOME/.nvm"
+
+    # nvm scripts use unbound variables internally; suspend -u around them
+    set +u
+    # shellcheck source=/dev/null
+    [[ -s "$NVM_DIR/nvm.sh" ]] && source "$NVM_DIR/nvm.sh"
+
+    info "Installing Node.js LTS..."
+    nvm install --lts
+    nvm use --lts
+    set -u
+
+    info "Installing global npm packages..."
+    npm install -g typescript aws-cdk
+else
+    info "Skipping Node.js/nvm."
+fi
+
+if [[ "$INSTALL_CLAUDE_CODE" == "true" ]]; then
+    info "Installing Claude Code (native installer)..."
+    if command -v claude &>/dev/null || [[ -x "$HOME/.local/bin/claude" ]]; then
+        info "Claude Code already installed."
+    else
+        curl -fsSL https://claude.ai/install.sh | bash
+    fi
+else
+    info "Skipping Claude Code."
+fi
+
+if [[ "$INSTALL_HERDR" == "true" ]]; then
+    info "Installing herdr (coding-agent runtime)..."
+    if command -v herdr &>/dev/null || [[ -x "$HOME/.local/bin/herdr" ]]; then
+        info "herdr already installed."
+    else
+        curl -fsSL https://herdr.dev/install.sh | sh
+    fi
+else
+    info "Skipping herdr."
+fi
+
+if [[ "$INSTALL_PNPM" == "true" ]]; then
+    info "Installing pnpm..."
+    if ! command -v pnpm &>/dev/null; then
+        curl -fsSL https://get.pnpm.io/install.sh | sh -
+    else
+        info "pnpm already installed."
+    fi
+else
+    info "Skipping pnpm."
+fi
+
+if [[ "$INSTALL_MANI" == "true" ]]; then
+    info "Installing mani..."
+    if ! command -v mani &>/dev/null; then
+        curl -sfL https://raw.githubusercontent.com/alajmo/mani/main/install.sh | sh
+    else
+        info "mani already installed."
+    fi
+else
+    info "Skipping mani."
+fi
+
+if [[ "$INSTALL_AWS_CLI" == "true" ]]; then
+    info "Installing AWS CLI v2..."
+    if ! command -v aws &>/dev/null; then
+        if [[ "$ARCH" == "amd64" ]]; then
+            curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
+        elif [[ "$ARCH" == "arm64" ]]; then
+            curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-aarch64.zip" -o /tmp/awscliv2.zip
+        else
+            warn "Unknown architecture $ARCH — skipping AWS CLI install."
+        fi
+        if [[ -f /tmp/awscliv2.zip ]]; then
+            unzip -q /tmp/awscliv2.zip -d /tmp/awscli
+            sudo /tmp/awscli/aws/install
+            rm -rf /tmp/awscliv2.zip /tmp/awscli
+        fi
+    else
+        info "AWS CLI already installed: $(aws --version)"
+    fi
+else
+    info "Skipping AWS CLI."
 fi
 
 else

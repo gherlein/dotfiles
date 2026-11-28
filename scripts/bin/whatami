@@ -1,1 +1,12 @@
-cat /sys/devices/virtual/dmi/id/product_name
+#!/bin/bash
+# x86 exposes the product name via DMI; ARM boards have no DMI and publish
+# their model in the device tree instead.
+if [[ -r /sys/devices/virtual/dmi/id/product_name ]]; then
+    cat /sys/devices/virtual/dmi/id/product_name
+elif [[ -r /proc/device-tree/model ]]; then
+    tr -d '\0' < /proc/device-tree/model
+    echo
+else
+    echo "whatami: no DMI product name or device-tree model found" >&2
+    exit 1
+fi

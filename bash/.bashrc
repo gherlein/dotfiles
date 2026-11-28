@@ -81,7 +81,8 @@ export PATH="/home/gherlein/.local/bin:$PATH"
 # codg
 export PATH=/home/gherlein/.codg/bin:$PATH
 
-eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv bash)"
+# Homebrew is only installed on amd64 hosts (see install-linux*.sh).
+[ -x /home/linuxbrew/.linuxbrew/bin/brew ] && eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv bash)"
 
 export NVM_DIR="$HOME/.nvm"
 [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm
