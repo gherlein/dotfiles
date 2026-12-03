@@ -245,7 +245,6 @@ sudo apt-get install -y \
     ca-certificates \
     curl \
     direnv \
-    emacs-nox \
     expect \
     ffmpeg \
     file \

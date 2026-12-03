@@ -243,6 +243,9 @@ sudo apt-get update
 # ---------------------------------------------------------------------------
 
 info "Installing core apt packages..."
+# postfix- (trailing '-'): no mail server. emacs-nox recommends mailutils, which
+# recommends an MTA, so apt would otherwise install postfix listening on port 25;
+# with the '-' it is left out (and removed if an earlier run installed it).
 sudo apt-get install -y \
     apt-transport-https \
     build-essential \
@@ -277,7 +280,8 @@ sudo apt-get install -y \
     unzip \
     usbutils \
     wget \
-    zip
+    zip \
+    postfix-
 
 # ---------------------------------------------------------------------------
 # GitHub CLI (gh)
