@@ -1,0 +1,8 @@
+# Refresh the local copy of the marketplace from GitHub
+claude plugin marketplace update gherlein-marketplace
+
+# Update the user-scope install
+claude plugin update gherlein@gherlein-marketplace --scope user
+
+# Update the project-scope install for ~/h (run it from inside ~/h)
+cd ~/h && claude plugin update gherlein@gherlein-marketplace --scope project
