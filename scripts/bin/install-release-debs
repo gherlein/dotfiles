@@ -1,0 +1,103 @@
+#!/bin/bash
+# install-release-debs - Install or upgrade tools from their latest GitHub
+# release .deb packages.
+#
+# For each entry in TOOLS: finds the latest release, skips the tool if that
+# version is already installed, otherwise downloads its .deb for this
+# machine's architecture to a fresh directory under /tmp. Then installs every
+# downloaded package with one `sudo apt install`.
+#
+# Releases are read from public github.com URLs with curl: no gh login and
+# no token needed. Each release must publish
+# <package>_<version>_linux_<arch>.deb (the GoReleaser nfpms naming).
+#
+# Usage: install-release-debs [--force]
+#   --force   download and reinstall even when the latest version is installed
+
+set -euo pipefail
+
+# One entry per tool: "<github owner/repo> <debian package name>".
+TOOLS=(
+    "emergingrobotics/emx emx"
+    "gherlein/gofi gofi"
+    "gherlein/gogl gogl"
+    "gherlein/sm skills-mapper"
+)
+
+info()  { echo "[INFO]  $*"; }
+ok()    { echo "[OK]    $*"; }
+die()   { echo "[ERROR] $*" >&2; exit 1; }
+
+usage() {
+    echo "usage: $(basename "$0") [--force]" >&2
+    exit 2
+}
+
+FORCE=false
+case "$#:${1:-}" in
+    0:) ;;
+    1:--force) FORCE=true ;;
+    *) usage ;;
+esac
+
+for command in curl dpkg dpkg-query apt sudo; do
+    command -v "$command" >/dev/null || die "$command is required and not installed"
+done
+
+ARCH=$(dpkg --print-architecture)
+case "$ARCH" in
+    amd64|arm64) ;;
+    *) die "no release .deb is built for architecture $ARCH" ;;
+esac
+
+# apt reads the files as its own _apt user, so the directory must be readable
+# by others or apt warns that the download is performed unsandboxed.
+DOWNLOAD_DIR=$(mktemp -d /tmp/release-debs.XXXXXX)
+chmod 755 "$DOWNLOAD_DIR"
+trap 'rm -rf -- "$DOWNLOAD_DIR"' EXIT
+
+# The latest release's version, without the leading v: github.com redirects
+# releases/latest to releases/tag/v<version>.
+latest_version() {
+    local repo=$1 url
+    url=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest") \
+        || die "$repo: cannot reach its latest release"
+    case "$url" in
+        */releases/tag/v*) echo "${url##*/releases/tag/v}" ;;
+        *) die "$repo: has no published release (latest resolves to $url)" ;;
+    esac
+}
+
+installed_version() {
+    dpkg-query -W -f='${Version}' "$1" 2>/dev/null || true
+}
+
+PACKAGES=()
+for entry in "${TOOLS[@]}"; do
+    read -r repo package <<<"$entry"
+    [[ -n "$repo" && -n "$package" ]] || die "malformed TOOLS entry: '$entry'"
+    version=$(latest_version "$repo")
+    current=$(installed_version "$package")
+    if [[ "$current" == "$version" && "$FORCE" == false ]]; then
+        ok "$package $version is already installed"
+        continue
+    fi
+    file="${package}_${version}_linux_${ARCH}.deb"
+    info "$package: ${current:-not installed} -> $version, downloading $file"
+    curl -fsSL -o "$DOWNLOAD_DIR/$file" \
+        "https://github.com/$repo/releases/download/v$version/$file" \
+        || die "$repo: cannot download $file from release v$version"
+    PACKAGES+=("$DOWNLOAD_DIR/$file")
+done
+
+if [[ ${#PACKAGES[@]} -eq 0 ]]; then
+    ok "everything is up to date"
+    exit 0
+fi
+
+info "installing ${#PACKAGES[@]} package(s)"
+sudo apt install -y --reinstall "${PACKAGES[@]}"
+for entry in "${TOOLS[@]}"; do
+    read -r _ package <<<"$entry"
+    ok "$package $(installed_version "$package")"
+done

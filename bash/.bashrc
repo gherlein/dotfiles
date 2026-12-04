@@ -100,3 +100,4 @@ eval "$(direnv hook bash)"
 
 # opencode
 export PATH=/home/gherlein/.opencode/bin:$PATH
+export PATH="/home/gherlein/.codeaf/bin:$PATH" # codeaf installer
