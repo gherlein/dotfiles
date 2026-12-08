@@ -99,6 +99,11 @@ install_apt_packages() {
     fi
     sudo systemctl enable --now pcscd.socket
     ok "pcscd.socket enabled"
+    # pcscd runs as its own user; libccid's udev rule gives smart-card devices
+    # to group pcscd, but only on "add". Re-run it for a YubiKey that was
+    # already plugged in, or PIV fails with LIBUSB_ERROR_ACCESS until a replug.
+    sudo udevadm trigger --action=add --subsystem-match=usb --attr-match=idVendor=1050
+
 }
 
 install_sops() {
