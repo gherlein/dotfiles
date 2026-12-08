@@ -11,9 +11,10 @@
 # passphrase key (~/.config/sops/age/<host>.age, asks once) unless
 # SOPS_AGE_KEY_FILE is already set.
 #
-# Usage: secrets-convert.sh [--exclude VAR]... DEST_DIR SRC.env...
+# Usage: secrets-convert.sh [--verify] [--exclude VAR]... DEST_DIR SRC.env...
 #   --exclude VAR   leave VAR out (e.g. UNIFI_CONSOLE_ID, which unifi.env
 #                   computes from the network instead of storing)
+#   --verify        do not encrypt; only check existing DEST files against SRC
 #
 # Refuses to overwrite an existing DEST file, and refuses values containing a
 # newline (sops dotenv cannot hold them).
@@ -27,7 +28,14 @@ tmpfile=""
 trap '[[ -n "$tmpfile" ]] && rm -f "$tmpfile"' EXIT
 
 excludes=()
-while [[ "${1:-}" == --exclude ]]; do excludes+=("$2"); shift 2; done
+verify_only=0
+while [[ "${1:-}" == --* ]]; do
+    case "$1" in
+        --exclude) excludes+=("$2"); shift 2 ;;
+        --verify)  verify_only=1; shift ;;
+        *)         die "unknown option: $1" ;;
+    esac
+done
 [[ $# -ge 2 ]] || { sed -n '2,20p' "$0"; exit 2; }
 dest_dir="$(cd "$1" 2>/dev/null && pwd)" || die "no such folder: $1"; shift
 command -v sops >/dev/null || die "sops not installed"
@@ -67,7 +75,11 @@ declare -A expected
 for src in "$@"; do
     [[ -r "$src" ]] || die "cannot read $src"
     dest="$dest_dir/$(basename "$src")"
-    [[ ! -e "$dest" ]] || die "$dest already exists; not overwriting"
+    if ((verify_only)); then
+        [[ -f "$dest" ]] || die "$dest does not exist"
+    else
+        [[ ! -e "$dest" ]] || die "$dest already exists; not overwriting"
+    fi
 
     lines=()
     while IFS= read -r -d '' kv; do
@@ -77,6 +89,10 @@ for src in "$@"; do
         lines+=("$kv")
     done < <(dump_vars "$src")
     ((${#lines[@]} > 0)) || die "$src defines no variables"
+    if ((verify_only)); then
+        expected["$dest"]=$(printf '%s\0' "${lines[@]}" | hash_vars)
+        continue
+    fi
 
     tmpfile="$dest.tmp"
     printf '%s\n' "${lines[@]}" \
@@ -92,7 +108,9 @@ done
 # Verify: decrypt each file and compare hashes. The unlocked key stays in a
 # variable and reaches sops through a fresh /dev/fd pipe each time.
 key=""
-if [[ -z "${SOPS_AGE_KEY_FILE:-}" ]]; then
+if [[ -n "${SOPS_AGE_KEY_FILE:-}" ]]; then
+    echo "verifying with SOPS_AGE_KEY_FILE=$SOPS_AGE_KEY_FILE (unset it to use the passphrase key)"
+else
     pass="$HOME/.config/sops/age/$(hostname -s).age"
     [[ -r "$pass" ]] || die "cannot verify: no SOPS_AGE_KEY_FILE and no $pass"
     key=$(age -d "$pass") || die "could not unlock $pass"
