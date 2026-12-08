@@ -64,7 +64,7 @@ _with_secrets() {
     while [[ "$1" != "--" ]]; do files+=("$1"); shift; done
     shift
     (
-        _secrets_key=""
+        _secrets_keyfd=""
         for f in "${files[@]}"; do
             if [[ ! -r "$f" ]]; then
                 echo "_with_secrets: cannot read $f" >&2; exit 1
@@ -75,30 +75,43 @@ _with_secrets() {
                 set -a; . "$f" || exit 1; set +a
             fi
         done
-        unset _secrets_key
+        # Close the key handle so the wrapped command never inherits it.
+        [[ -n "$_secrets_keyfd" ]] && exec {_secrets_keyfd}<&-
+        unset _secrets_keyfd
         if declare -F "$1" >/dev/null; then "$@"; exit; fi
         exec "$@"
     )
 }
 
 # Decrypts one sops dotenv file and exports its KEY=value lines. Runs inside
-# the _with_secrets subshell; caches the unlocked passphrase key in
-# _secrets_key so several files need one passphrase.
+# the _with_secrets subshell. The unlocked passphrase key is kept on an open
+# file handle (_secrets_keyfd) so several files need one passphrase.
+#
+# WHY a handle to a deleted file, not a pipe: sops reads SOPS_AGE_KEY_FILE once
+# per recipient it tries, and a pipe is empty after the first read, so a file
+# whose passphrase recipient is not listed first failed to decrypt. Reopening
+# /dev/fd/N of a deleted regular file starts at the beginning each time. The
+# file lives in the private runtime dir (tmpfs) and is unlinked at once.
 _secrets_load_sops() {
-    local f="$1" out line key yk="$_SECRETS_AGE_DIR/$(hostname -s)-yubikey.txt"
+    local f="$1" out line key keytmp yk="$_SECRETS_AGE_DIR/$(hostname -s)-yubikey.txt"
     local pass="$_SECRETS_AGE_DIR/$(hostname -s).age"
     command -v sops >/dev/null || { echo "_with_secrets: sops not installed" >&2; return 1; }
     if [[ -r "$yk" ]] && ykman list 2>/dev/null | grep -q .; then
         out=$(SOPS_AGE_KEY_FILE="$yk" sops decrypt --input-type dotenv --output-type dotenv "$f") \
             || { echo "_with_secrets: decrypt failed (YubiKey): $f" >&2; return 1; }
     else
-        if [[ -z "$_secrets_key" ]]; then
+        if [[ -z "$_secrets_keyfd" ]]; then
             [[ -r "$pass" ]] || { echo "_with_secrets: no YubiKey and no $pass" >&2; return 1; }
+            keytmp=$(umask 077; mktemp "${XDG_RUNTIME_DIR:-/dev/shm}/.secrets-key.XXXXXX") \
+                || { echo "_with_secrets: cannot create key file" >&2; return 1; }
             # age reads the passphrase from the terminal; with none it fails at once.
-            _secrets_key=$(age -d "$pass") \
-                || { echo "_with_secrets: could not unlock $pass" >&2; return 1; }
+            if ! age -d "$pass" > "$keytmp"; then
+                rm -f "$keytmp"; echo "_with_secrets: could not unlock $pass" >&2; return 1
+            fi
+            exec {_secrets_keyfd}<"$keytmp"
+            rm -f "$keytmp"
         fi
-        out=$(SOPS_AGE_KEY_FILE=<(printf '%s\n' "$_secrets_key") \
+        out=$(SOPS_AGE_KEY_FILE="/dev/fd/$_secrets_keyfd" \
               sops decrypt --input-type dotenv --output-type dotenv "$f") \
             || { echo "_with_secrets: decrypt failed: $f" >&2; return 1; }
     fi

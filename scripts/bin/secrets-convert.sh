@@ -105,19 +105,24 @@ for src in "$@"; do
     echo "encrypted: $src -> $dest (${#lines[@]} values)"
 done
 
-# Verify: decrypt each file and compare hashes. The unlocked key stays in a
-# variable and reaches sops through a fresh /dev/fd pipe each time.
-key=""
+# Verify: decrypt each file and compare hashes. The unlocked key goes to a
+# file in the private runtime dir that is opened and deleted at once; sops
+# gets /dev/fd/N. Not a pipe: sops reads the key file once per recipient it
+# tries, and a pipe is empty after the first read.
+keyfd=""
 if [[ -n "${SOPS_AGE_KEY_FILE:-}" ]]; then
     echo "verifying with SOPS_AGE_KEY_FILE=$SOPS_AGE_KEY_FILE (unset it to use the passphrase key)"
 else
     pass="$HOME/.config/sops/age/$(hostname -s).age"
     [[ -r "$pass" ]] || die "cannot verify: no SOPS_AGE_KEY_FILE and no $pass"
-    key=$(age -d "$pass") || die "could not unlock $pass"
+    tmpfile=$(mktemp "${XDG_RUNTIME_DIR:-/dev/shm}/.secrets-key.XXXXXX")
+    age -d "$pass" > "$tmpfile" || die "could not unlock $pass"
+    exec {keyfd}<"$tmpfile"
+    rm -f "$tmpfile"; tmpfile=""
 fi
 decrypt() {
-    if [[ -n "$key" ]]; then
-        SOPS_AGE_KEY_FILE=<(printf '%s\n' "$key") sops decrypt --input-type dotenv --output-type dotenv "$1"
+    if [[ -n "$keyfd" ]]; then
+        SOPS_AGE_KEY_FILE="/dev/fd/$keyfd" sops decrypt --input-type dotenv --output-type dotenv "$1"
     else
         sops decrypt --input-type dotenv --output-type dotenv "$1"
     fi
