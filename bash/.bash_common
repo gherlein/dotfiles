@@ -92,16 +92,13 @@ case "$(uname -s)" in
         alias ls='ls --color'
         LS_COLORS='di=1;34:fi=0:ln=31:pi=5:so=5:bd=5:cd=5:or=31:mi=0;103:ex=35:*.rpm=90'
         export LS_COLORS
-        if [[ -n "$SSH_CONNECTION" ]]; then
-            if command -v keychain >/dev/null 2>&1; then
-                _ssh_keys=()
-                for _pub in "$HOME"/.ssh/*.pub; do
-                    _key="${_pub%.pub}"
-                    [[ -f "$_key" ]] && _ssh_keys+=("$_key")
-                done
-                [[ ${#_ssh_keys[@]} -gt 0 ]] && /usr/bin/keychain "${_ssh_keys[@]}"
-                unset _pub _key _ssh_keys
-            fi
+        # One ssh-agent shared by SSH sessions, via keychain. It loads no keys:
+        # ssh adds a key on first use and it expires (AddKeysToAgent in
+        # ~/.ssh/config). Loading every key at login left them all usable by
+        # any process until reboot. Interactive terminals only, so scripts and
+        # coding agents never block on a passphrase prompt.
+        if [[ -n "$SSH_CONNECTION" && -t 0 ]]; then
+            command -v keychain >/dev/null 2>&1 && /usr/bin/keychain --quiet --noask
             [[ -f $HOME/.keychain/$HOSTNAME-sh ]] && source $HOME/.keychain/$HOSTNAME-sh
         fi
         export PATH="$PATH:/opt/mssql-tools18/bin"
