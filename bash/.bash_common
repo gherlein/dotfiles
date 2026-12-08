@@ -52,7 +52,7 @@ alias herdrk='herdr session stop $HERDR_SESSION'
 # Plaintext files are still sourced as before, for hosts not yet converted.
 #
 # Usage: _with_secrets FILE... -- CMD...
-# CMD may be a shell function; it then runs in the same subshell.
+# CMD may be a helper shell function named _*; it then runs in the subshell.
 _SECRETS_AGE_DIR="$HOME/.config/sops/age"
 
 _with_secrets() {
@@ -78,7 +78,11 @@ _with_secrets() {
         # Close the key handle so the wrapped command never inherits it.
         [[ -n "$_secrets_keyfd" ]] && exec {_secrets_keyfd}<&-
         unset _secrets_keyfd
-        if declare -F "$1" >/dev/null; then "$@"; exit; fi
+        # Only helper functions named _* run as shell functions (e.g. _gofi_run).
+        # Anything else is exec'd, which skips shell functions: the wrappers
+        # are themselves functions named after their binary (pctl, gofi), and
+        # calling them here would recurse and decrypt forever.
+        if [[ "$1" == _* ]] && declare -F "$1" >/dev/null; then "$@"; exit; fi
         exec "$@"
     )
 }
