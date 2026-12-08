@@ -40,11 +40,24 @@ alias herdrk='herdr session stop $HERDR_SESSION'
 [[ -f "$HOME/.omp/agent/config.local.yml" ]] && \
     alias omp='omp --config "$HOME/.omp/agent/config.local.yml"'
 
-# pctl — the sf and mx LANs route to each other, so one unstowed config in
-# pctl-all covers every device from either site. Without that folder pctl falls
-# back to its default ~/.config/pctl.
-[[ -f "$HOME/dotfiles-private/pctl-all/config.yaml" ]] && \
-    alias pctl="pctl --config \"\$HOME/dotfiles-private/pctl-all/config.yaml\" --groups \"\$HOME/dotfiles-private/pctl-all/groups.yaml\""
+# Credentials for device and service CLIs live in ~/.secrets/*.env (mode 600),
+# never in ~/.envrc. Each wrapper loads one file into a subshell and execs the
+# real binary there, so the secrets exist only in that one process: not in this
+# shell, and not in any coding agent's shell.
+_with_secrets() {
+    local file="$1"; shift
+    ( set -a; [[ -r "$file" ]] && . "$file"; set +a; exec "$@" )
+}
+
+# pctl reads Netgear switch passwords (NETGEAR_PASSWORD_*). It uses its default
+# config, ~/.config/pctl, which covers both sites.
+unalias pctl 2>/dev/null
+pctl() { _with_secrets "$HOME/.secrets/netgear.env" pctl "$@"; }
+
+# gofi reads UNIFI_API_KEY and UNIFI_CONSOLE_ID; unifi.env picks the console
+# from the default route, so it follows whichever network we're on.
+unalias gofi 2>/dev/null
+gofi() { _with_secrets "$HOME/.secrets/unifi.env" gofi "$@"; }
 
 # OS-specific
 case "$(uname -s)" in
