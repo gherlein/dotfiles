@@ -132,8 +132,16 @@ _secrets_load_sops() {
 # pctl reads Netgear switch passwords (NETGEAR_PASSWORD_*) and Shelly web-auth
 # passwords (SHELLY_*_PASSWORD). It uses its default config, ~/.config/pctl,
 # which covers both sites.
+# One encrypted pctl.env holds both, so pctl needs one YubiKey PIN and touch;
+# hosts not yet converted still have the two plaintext files.
 unalias pctl 2>/dev/null
-pctl() { _with_secrets "$HOME/.secrets/netgear.env" "$HOME/.secrets/shelly.env" -- pctl "$@"; }
+pctl() {
+    if [[ -e "$HOME/.secrets/pctl.env" ]]; then
+        _with_secrets "$HOME/.secrets/pctl.env" -- pctl "$@"
+    else
+        _with_secrets "$HOME/.secrets/netgear.env" "$HOME/.secrets/shelly.env" -- pctl "$@"
+    fi
+}
 
 # gofi reads UNIFI_API_KEY and UNIFI_CONSOLE_ID. The console follows whichever
 # network we're on (Mexico router is 192.168.4.1). A plaintext unifi.env sets
