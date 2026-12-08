@@ -40,20 +40,76 @@ alias herdrk='herdr session stop $HERDR_SESSION'
 [[ -f "$HOME/.omp/agent/config.local.yml" ]] && \
     alias omp='omp --config "$HOME/.omp/agent/config.local.yml"'
 
-# Credentials for device and service CLIs live in ~/.secrets/*.env (mode 600),
-# never in ~/.envrc. Each wrapper loads one file into a subshell and execs the
-# real binary there, so the secrets exist only in that one process: not in this
+# Credentials for device and service CLIs live in ~/.secrets/*.env, never in
+# ~/.envrc. Each wrapper loads its files into a subshell and runs the real
+# command there, so the secrets exist only in that one process: not in this
 # shell, and not in any coding agent's shell.
-# Usage: _with_secrets FILE CMD...   or   _with_secrets FILE... -- CMD...
+#
+# Files are sops-encrypted dotenv (age). Decrypting needs a YubiKey touch, or
+# the host's passphrase key unlocked at the terminal. With no terminal (a
+# coding agent's shell) it fails at once. Decrypted values are parsed as
+# KEY=value lines and exported; nothing is sourced or eval'd.
+# Plaintext files are still sourced as before, for hosts not yet converted.
+#
+# Usage: _with_secrets FILE... -- CMD...
+# CMD may be a shell function; it then runs in the same subshell.
+_SECRETS_AGE_DIR="$HOME/.config/sops/age"
+
 _with_secrets() {
     local files=()
-    if [[ " $* " == *" -- "* ]]; then
-        while [[ "$1" != "--" ]]; do files+=("$1"); shift; done
-        shift
-    else
-        files=("$1"); shift
+    if [[ " $* " != *" -- "* ]]; then
+        echo "_with_secrets: usage: _with_secrets FILE... -- CMD..." >&2
+        return 2
     fi
-    ( set -a; for f in "${files[@]}"; do [[ -r "$f" ]] && . "$f"; done; set +a; exec "$@" )
+    while [[ "$1" != "--" ]]; do files+=("$1"); shift; done
+    shift
+    (
+        _secrets_key=""
+        for f in "${files[@]}"; do
+            if [[ ! -r "$f" ]]; then
+                echo "_with_secrets: cannot read $f" >&2; exit 1
+            fi
+            if grep -q '^sops_mac=' "$f"; then
+                _secrets_load_sops "$f" || exit 1
+            else
+                set -a; . "$f" || exit 1; set +a
+            fi
+        done
+        unset _secrets_key
+        if declare -F "$1" >/dev/null; then "$@"; exit; fi
+        exec "$@"
+    )
+}
+
+# Decrypts one sops dotenv file and exports its KEY=value lines. Runs inside
+# the _with_secrets subshell; caches the unlocked passphrase key in
+# _secrets_key so several files need one passphrase.
+_secrets_load_sops() {
+    local f="$1" out line key yk="$_SECRETS_AGE_DIR/$(hostname -s)-yubikey.txt"
+    local pass="$_SECRETS_AGE_DIR/$(hostname -s).age"
+    command -v sops >/dev/null || { echo "_with_secrets: sops not installed" >&2; return 1; }
+    if [[ -r "$yk" ]] && ykman list 2>/dev/null | grep -q .; then
+        out=$(SOPS_AGE_KEY_FILE="$yk" sops decrypt --input-type dotenv --output-type dotenv "$f") \
+            || { echo "_with_secrets: decrypt failed (YubiKey): $f" >&2; return 1; }
+    else
+        if [[ -z "$_secrets_key" ]]; then
+            [[ -r "$pass" ]] || { echo "_with_secrets: no YubiKey and no $pass" >&2; return 1; }
+            # age reads the passphrase from the terminal; with none it fails at once.
+            _secrets_key=$(age -d "$pass") \
+                || { echo "_with_secrets: could not unlock $pass" >&2; return 1; }
+        fi
+        out=$(SOPS_AGE_KEY_FILE=<(printf '%s\n' "$_secrets_key") \
+              sops decrypt --input-type dotenv --output-type dotenv "$f") \
+            || { echo "_with_secrets: decrypt failed: $f" >&2; return 1; }
+    fi
+    while IFS= read -r line; do
+        [[ -z "$line" || "$line" == \#* ]] && continue
+        key="${line%%=*}"
+        if [[ ! "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+            echo "_with_secrets: bad line in $f" >&2; return 1
+        fi
+        export "$key=${line#*=}"
+    done <<< "$out"
 }
 
 # pctl reads Netgear switch passwords (NETGEAR_PASSWORD_*) and Shelly web-auth
@@ -62,10 +118,20 @@ _with_secrets() {
 unalias pctl 2>/dev/null
 pctl() { _with_secrets "$HOME/.secrets/netgear.env" "$HOME/.secrets/shelly.env" -- pctl "$@"; }
 
-# gofi reads UNIFI_API_KEY and UNIFI_CONSOLE_ID; unifi.env picks the console
-# from the default route, so it follows whichever network we're on.
+# gofi reads UNIFI_API_KEY and UNIFI_CONSOLE_ID. The console follows whichever
+# network we're on (Mexico router is 192.168.4.1). A plaintext unifi.env sets
+# UNIFI_CONSOLE_ID itself; an encrypted one only holds ID_CJ and ID_SF.
 unalias gofi 2>/dev/null
-gofi() { _with_secrets "$HOME/.secrets/unifi.env" gofi "$@"; }
+_gofi_run() {
+    if [[ -z "$UNIFI_CONSOLE_ID" ]]; then
+        case "$(ip -4 route show default | awk '{print $3; exit}')" in
+            192.168.4.1) export UNIFI_CONSOLE_ID="$ID_CJ" ;;  # Mexico
+            *)           export UNIFI_CONSOLE_ID="$ID_SF" ;;  # home (SF)
+        esac
+    fi
+    exec gofi "$@"
+}
+gofi() { _with_secrets "$HOME/.secrets/unifi.env" -- _gofi_run "$@"; }
 
 # OS-specific
 case "$(uname -s)" in
