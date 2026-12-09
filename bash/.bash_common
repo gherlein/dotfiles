@@ -104,9 +104,8 @@ _litellm_run() {
 }
 withllm() { _with_secrets "$HOME/.secrets/litellm.env" -- _litellm_run "$@"; }
 # AWS: ~/.aws/config gets the key from aws-sops-creds (credential_process), one
-# PIN and touch per aws command. withaws loads it once for a whole command or
-# script; environment variables take precedence over credential_process.
-withaws() { _with_secrets "$HOME/.secrets/aws.env" -- "$@"; }
+# PIN and touch per aws command. ~/bin/withaws (a script, so make can call it)
+# loads it once for a whole command.
 
 unalias codex llm 2>/dev/null
 codex() {

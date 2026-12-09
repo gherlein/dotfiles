@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# withaws - run a command with the AWS key from the sops-encrypted
+# ~/.secrets/aws.env in its environment: one YubiKey PIN and touch for the
+# whole command, instead of one per aws call via credential_process.
+#
+#   withaws make publish
+#   withaws bash -c 'aws ... && aws ...'
+#
+# The AWS CLI ignores environment keys when --profile is given and calls
+# credential_process again, so commands run under withaws must not pass
+# --profile (the blog Makefile drops it when AWS_ACCESS_KEY_ID is set).
+#
+# Already loaded (nested withaws) or no aws.env on this host: just runs CMD.
+
+set -euo pipefail
+
+(($#)) || { echo "usage: withaws CMD..." >&2; exit 2; }
+
+file="$HOME/.secrets/aws.env"
+if [[ -n "${AWS_ACCESS_KEY_ID:-}" || ! -e "$file" ]]; then
+    exec "$@"
+fi
+
+# shellcheck source=/dev/null
+. "$HOME/.bash_secrets"
+_with_secrets "$file" -- "$@"
