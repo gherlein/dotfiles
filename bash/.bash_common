@@ -158,6 +158,27 @@ _gofi_run() {
 }
 gofi() { _with_secrets "$HOME/.secrets/unifi.env" -- _gofi_run "$@"; }
 
+# gh reads its token from GH_TOKEN in the encrypted gh.env, not from GNOME
+# Keyring: the keyring is unlocked for the whole desktop session, so any
+# process running as me (a coding agent in another terminal pane) could read
+# the token without a prompt. Each gh command now needs a YubiKey PIN and touch.
+# Scripts that call gh themselves (grelease, gpnew, release.sh, goreleaser
+# Makefiles) run under withgh, which loads the token once for the whole command
+# and also sets GITHUB_TOKEN. Hosts without gh.env keep their old gh login.
+unalias gh 2>/dev/null
+gh() {
+    if [[ -e "$HOME/.secrets/gh.env" ]]; then
+        _with_secrets "$HOME/.secrets/gh.env" -- gh "$@"
+    else
+        command gh "$@"
+    fi
+}
+_withgh_run() {
+    export GITHUB_TOKEN="${GITHUB_TOKEN:-$GH_TOKEN}"
+    exec "$@"
+}
+withgh() { _with_secrets "$HOME/.secrets/gh.env" -- _withgh_run "$@"; }
+
 # OS-specific
 case "$(uname -s)" in
     Darwin)
