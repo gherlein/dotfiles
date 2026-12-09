@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# aws-sops-creds - AWS CLI credential_process helper: decrypts the access key
+# from the sops-encrypted ~/.secrets/aws.env (YubiKey PIN and touch, or the
+# host passphrase key) and prints it in the JSON format the AWS CLI and SDKs
+# expect. Nothing is cached, so every aws command asks again; use
+# "withaws CMD..." (in .bash_common) to load the key once for a whole script.
+# With no terminal (a coding agent's shell) decryption fails at once.
+#
+# ~/.aws/config:
+#   [default]
+#   credential_process = /home/<user>/bin/aws-sops-creds
+#
+# Usage: aws-sops-creds [ENV_FILE]   (default ~/.secrets/aws.env)
+
+set -euo pipefail
+
+file="${1:-$HOME/.secrets/aws.env}"
+# shellcheck source=/dev/null
+. "$HOME/.bash_secrets"
+
+_aws_creds_json() {
+    local re='^[A-Za-z0-9/+=]+$'
+    if [[ ! "${AWS_ACCESS_KEY_ID:-}" =~ $re || ! "${AWS_SECRET_ACCESS_KEY:-}" =~ $re ]]; then
+        echo "aws-sops-creds: $file lacks a valid AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY" >&2
+        exit 1
+    fi
+    printf '{"Version":1,"AccessKeyId":"%s","SecretAccessKey":"%s"}\n' \
+        "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY"
+}
+
+_with_secrets "$file" -- _aws_creds_json
