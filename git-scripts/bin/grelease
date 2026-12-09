@@ -5,6 +5,13 @@
 
 set -e
 
+# Re-run under withgh (when installed): one YubiKey PIN and touch loads the
+# GitHub token for gh, and git reaches github.com over HTTPS with it, so the
+# push needs no SSH touch.
+if [[ -z "${_WITHGH:-}" ]] && command -v withgh >/dev/null; then
+    exec withgh "$0" "$@"
+fi
+
 usage() {
     echo "Usage: $0 <version> <description>"
     echo ""
