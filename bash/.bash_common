@@ -181,8 +181,8 @@ withgh() { _with_secrets "$HOME/.secrets/gh.env" -- _withgh_run "$@"; }
 
 # The litellm key (dgx1 proxy, which also routes to paid cloud models) is in
 # the encrypted litellm.env, not exported into every shell. codex reads
-# LITELLM_API_KEY; llm's litellm models fall back to OPENAI_API_KEY once the
-# key is gone from llm's keys.json. withllm runs any other command with both.
+# LITELLM_API_KEY. withllm runs any other command with it, also as
+# OPENAI_API_KEY for OpenAI-compatible clients.
 # Hosts without litellm.env keep the plaintext export in .bashrc.
 _litellm_run() {
     export OPENAI_API_KEY="$LITELLM_API_KEY"
@@ -193,8 +193,25 @@ unalias codex llm 2>/dev/null
 codex() {
     if [[ -e "$HOME/.secrets/litellm.env" ]]; then withllm codex "$@"; else command codex "$@"; fi
 }
+
+# llm ignores environment variables for models with a custom api_base (all
+# the litellm ones): the key must be in its keys.json or given with --key. So
+# prompt and chat get --key; other subcommands (models, logs, keys...) need no
+# key and run without a PIN.
+_llm_run() {
+    case "$1" in
+        prompt|chat) local sub="$1"; shift; exec llm "$sub" --key "$LITELLM_API_KEY" "$@" ;;
+        *)           exec llm --key "$LITELLM_API_KEY" "$@" ;;  # default command: prompt
+    esac
+}
 llm() {
-    if [[ -e "$HOME/.secrets/litellm.env" ]]; then withllm llm "$@"; else command llm "$@"; fi
+    if [[ ! -e "$HOME/.secrets/litellm.env" ]]; then command llm "$@"; return; fi
+    case "${1-}" in
+        ""|-h|--help|--version|aliases|collections|embed|embed-models|embed-multi|fragments|\
+        install|keys|logs|models|openai|plugins|schemas|similar|templates|tools|uninstall)
+            command llm "$@" ;;
+        *)  _with_secrets "$HOME/.secrets/litellm.env" -- _llm_run "$@" ;;
+    esac
 }
 
 # OS-specific
