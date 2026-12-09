@@ -166,8 +166,17 @@ case "$(uname -s)" in
         # so a key added by hand with plain ssh-add expires too, instead of
         # staying loaded until reboot.
         if [[ -n "$SSH_CONNECTION" && -t 0 ]]; then
-            command -v keychain >/dev/null 2>&1 && /usr/bin/keychain --quiet --noask --timeout 60
-            [[ -f $HOME/.keychain/$HOSTNAME-sh ]] && source $HOME/.keychain/$HOSTNAME-sh
+            # Long-lived shells (herdr panes) keep SSH_AUTH_SOCK from when they
+            # started. If that agent is gone (killed, reboot), ssh can't keep
+            # keys and asks for the passphrase every time. So before each
+            # prompt, if the socket is dead, start or find the agent again.
+            _agent_refresh() {
+                [[ -S "${SSH_AUTH_SOCK:-}" ]] && return
+                command -v keychain >/dev/null 2>&1 && /usr/bin/keychain --quiet --noask --timeout 60
+                [[ -f $HOME/.keychain/$HOSTNAME-sh ]] && source $HOME/.keychain/$HOSTNAME-sh >/dev/null
+            }
+            _agent_refresh
+            PROMPT_COMMAND="_agent_refresh${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
         fi
         export PATH="$PATH:/opt/mssql-tools18/bin"
         export SQLCMDTRUSTED="yes"
