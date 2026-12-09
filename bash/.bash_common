@@ -209,8 +209,11 @@ case "$(uname -s)" in
         # ~/.ssh/config). Loading every key at login left them all usable by
         # any process until reboot. Interactive terminals only, so scripts and
         # coding agents never block on a passphrase prompt.
+        # --timeout 60 starts the agent with a one-hour default (ssh-agent -t),
+        # so a key added by hand with plain ssh-add expires too, instead of
+        # staying loaded until reboot.
         if [[ -n "$SSH_CONNECTION" && -t 0 ]]; then
-            command -v keychain >/dev/null 2>&1 && /usr/bin/keychain --quiet --noask
+            command -v keychain >/dev/null 2>&1 && /usr/bin/keychain --quiet --noask --timeout 60
             [[ -f $HOME/.keychain/$HOSTNAME-sh ]] && source $HOME/.keychain/$HOSTNAME-sh
         fi
         export PATH="$PATH:/opt/mssql-tools18/bin"
