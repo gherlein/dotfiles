@@ -179,6 +179,24 @@ _withgh_run() {
 }
 withgh() { _with_secrets "$HOME/.secrets/gh.env" -- _withgh_run "$@"; }
 
+# The litellm key (dgx1 proxy, which also routes to paid cloud models) is in
+# the encrypted litellm.env, not exported into every shell. codex reads
+# LITELLM_API_KEY; llm's litellm models fall back to OPENAI_API_KEY once the
+# key is gone from llm's keys.json. withllm runs any other command with both.
+# Hosts without litellm.env keep the plaintext export in .bashrc.
+_litellm_run() {
+    export OPENAI_API_KEY="$LITELLM_API_KEY"
+    exec "$@"
+}
+withllm() { _with_secrets "$HOME/.secrets/litellm.env" -- _litellm_run "$@"; }
+unalias codex llm 2>/dev/null
+codex() {
+    if [[ -e "$HOME/.secrets/litellm.env" ]]; then withllm codex "$@"; else command codex "$@"; fi
+}
+llm() {
+    if [[ -e "$HOME/.secrets/litellm.env" ]]; then withllm llm "$@"; else command llm "$@"; fi
+}
+
 # OS-specific
 case "$(uname -s)" in
     Darwin)

@@ -95,8 +95,10 @@ case ":$PATH:" in *":/home/gherlein/.local/bin:"*) ;; *) export PATH="/home/gher
 # direnv
 eval "$(direnv hook bash)"
 
-# litellm on dgx1 (used by codex, llm, etc.)
-[ -r ~/.config/litellm/key ] && export LITELLM_API_KEY="$(cat ~/.config/litellm/key)"
+# litellm on dgx1 (used by codex, llm, etc.). Hosts with the encrypted
+# ~/.secrets/litellm.env get it per command from the wrappers in .bash_common
+# instead; this plaintext export is only for hosts not yet converted.
+[ ! -e ~/.secrets/litellm.env ] && [ -r ~/.config/litellm/key ] && export LITELLM_API_KEY="$(cat ~/.config/litellm/key)"
 
 # opencode
 export PATH=/home/gherlein/.opencode/bin:$PATH
