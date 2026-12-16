@@ -1,5 +1,13 @@
 #!/bin/bash
 
+# For a GitHub remote, re-run under withgh (when installed): one YubiKey PIN and
+# touch, and git and Git LFS use HTTPS with the token. Over SSH, every connection
+# (fetch, push, each LFS call) needs its own touch, with no visible prompt.
+if [[ -z "${_WITHGH:-}" ]] && command -v withgh >/dev/null &&
+    [[ "$(git remote get-url --push origin 2>/dev/null)" == *github.com[:/]* ]]; then
+    exec withgh "$0" "$@"
+fi
+
 # Get the current git branch name (works on older git and detached HEAD)
 branch_name=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
 
