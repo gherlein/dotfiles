@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# yubikey-ssh-backup [HOST] - succeed if the plugged-in YubiKey is another
+# host's key (HOST's, if given) and its SSH key file is on this host.
+# Used by "Match exec" in ~/.ssh/config to pick the GitHub key. Prints nothing.
+#
+# The YubiKey is identified by the serial number in
+# ~/.config/sops/age/<host>-yubikey.txt. Fails when this host's own key is
+# plugged in, when there is no YubiKey, or when ykman is missing, so ssh then
+# uses the host's own key file.
+
+# shellcheck source=/dev/null
+. "$HOME/.bash_secrets" || exit 1
+
+file=$(_secrets_yubikey_file) || exit 1
+host=$(basename "$file" -yubikey.txt)
+[[ "$host" != "$(hostname -s)" ]] || exit 1
+[[ -f "$HOME/.ssh/id_ecdsa_sk_github_$host.pub" ]] || exit 1
+[[ -z "${1:-}" || "$1" == "$host" ]]
