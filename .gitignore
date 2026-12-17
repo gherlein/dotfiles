@@ -101,3 +101,6 @@ pi-go/.pi-go/skills/release-go-homebrew
 pi-go/.pi-go/skills/using-gogl
 pi-go/.pi-go/skills/using-skills-mapper
 pi-go/.pi-go/skills/write-blog-post
+
+# Downloaded packages (installed, not tracked)
+*.deb

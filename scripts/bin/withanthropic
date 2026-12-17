@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# withanthropic - run a command with ANTHROPIC_API_KEY from the sops-encrypted
+# ~/.secrets/llm.env in its environment: one YubiKey PIN and touch for the
+# whole command.
+#
+#   withanthropic ./bin/git-activity-report ingest --date yesterday
+#   withgh withanthropic make run ARGS='ingest --date yesterday'
+#
+# llm.env also holds other LLM keys; the command sees all of them.
+#
+# Already loaded (nested withanthropic) or no llm.env on this host: just runs
+# CMD.
+
+set -euo pipefail
+
+(($#)) || { echo "usage: withanthropic CMD..." >&2; exit 2; }
+
+file="$HOME/.secrets/llm.env"
+if [[ -n "${ANTHROPIC_API_KEY:-}" || ! -e "$file" ]]; then
+    exec "$@"
+fi
+
+# shellcheck source=/dev/null
+. "$HOME/.bash_secrets"
+_with_secrets "$file" -- "$@"
