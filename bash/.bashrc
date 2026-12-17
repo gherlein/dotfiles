@@ -53,8 +53,10 @@ esac
 # remote, so the remote cwd is reported as file://host/path. Without that kitty
 # cannot follow you across the connection and ctrl+shift+t splits into a local
 # shell at the local cwd instead of the remote host and directory.
+# WHY KITTY_WINDOW_ID: the kitten refuses to run outside a kitty window (e.g. in
+# a herdr pane), so fall back to plain ssh there instead of failing.
 ssh() {
-    if command -v kitten >/dev/null 2>&1; then
+    if [[ -n "${KITTY_WINDOW_ID:-}" ]] && command -v kitten >/dev/null 2>&1; then
         kitten ssh "$@"
     else
         command ssh "$@"
