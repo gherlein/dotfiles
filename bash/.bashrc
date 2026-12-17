@@ -55,6 +55,10 @@ esac
 # shell at the local cwd instead of the remote host and directory.
 # WHY KITTY_WINDOW_ID: the kitten refuses to run outside a kitty window (e.g. in
 # a herdr pane), so fall back to plain ssh there instead of failing.
+# WHY unalias: an 'ssh' alias defined earlier (seen on io) is expanded when bash
+# parses 'ssh() {', which turns it into a syntax error, and would shadow the
+# function anyway.
+unalias ssh 2>/dev/null
 ssh() {
     if [[ -n "${KITTY_WINDOW_ID:-}" ]] && command -v kitten >/dev/null 2>&1; then
         kitten ssh "$@"
